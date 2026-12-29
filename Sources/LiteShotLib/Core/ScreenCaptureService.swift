@@ -127,7 +127,7 @@ public enum ScreenCaptureService {
             return nil
         }
         CGImageDestinationAddImage(destination, image, nil)
-        guard let CGImageDestinationFinalize(destination) else {
+        guard CGImageDestinationFinalize(destination) else {
             return nil
         }
         return data as Data
