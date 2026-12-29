@@ -664,10 +664,10 @@ private final class PillChoiceButton: NSView {
     override func draw(_ dirtyRect: NSRect) {
         if isSelected {
             NSColor(srgbRed: 0.027, green: 0.757, blue: 0.376, alpha: 0.16).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 5, yRadius: 5).fill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
         } else if isHovered {
             NSColor(white: 0, alpha: 0.06).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 5, yRadius: 5).fill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
         }
 
         let attrs: [NSAttributedString.Key: Any] = [
