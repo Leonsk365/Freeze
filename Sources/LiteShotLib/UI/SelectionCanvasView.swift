@@ -531,7 +531,7 @@ public final class SelectionCanvasView: NSView, FloatingToolbarDelegate {
         ctx.setLineWidth(1.0)
         ctx.move(to: CGPoint(x: previewRect.midX, y: previewRect.minY))
         ctx.addLine(to: CGPoint(x: previewRect.midX, y: previewRect.maxY))
-        ctx.move(to: CGPoint(x: previewRect.midX, y: previewRect.midY))
+        ctx.move(to: CGPoint(x: previewRect.minX, y: previewRect.midY))
         ctx.addLine(to: CGPoint(x: previewRect.maxX, y: previewRect.midY))
         ctx.strokePath()
 
