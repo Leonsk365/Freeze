@@ -4,17 +4,34 @@ import CoreImage
 
 /// Renders vector annotations, mosaic strokes, emoji stamps, and text for both live preview and Retina export.
 public final class AnnotationRenderer {
-    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
-    private var cachedPixelateImage: CGImage?
-    private var cachedBlurImage: CGImage?
-    private var cachedSourceID: ObjectIdentifier?
+    private struct MosaicCacheKey: Equatable {
+        let sourceID: ObjectIdentifier
+        let style: MosaicStyle
+        let cropRect: CGRect
+        let scale: CGFloat
+    }
+
+    private struct CachedMosaicImage {
+        let key: MosaicCacheKey
+        let image: CGImage
+        let viewRect: CGRect
+    }
+
+    // Allocate Core Image resources only when mosaic is actually used.
+    private var ciContext: CIContext?
+    private var cachedMosaic: CachedMosaicImage?
 
     public init() {}
 
     public func clearCaches() {
-        cachedPixelateImage = nil
-        cachedBlurImage = nil
-        cachedSourceID = nil
+        cachedMosaic = nil
+        ciContext?.clearCaches()
+        ciContext = nil
+    }
+
+    internal var cachedMosaicPixelCount: Int {
+        guard let cachedMosaic else { return 0 }
+        return cachedMosaic.image.width * cachedMosaic.image.height
     }
 
     /// Draws all annotations in AppKit view coordinates (origin bottom-left).
@@ -23,7 +40,8 @@ public final class AnnotationRenderer {
         in ctx: CGContext,
         viewBounds: CGRect,
         sourceImage: CGImage,
-        scale: CGFloat
+        scale: CGFloat,
+        mosaicBounds: CGRect? = nil
     ) {
         for item in annotations {
             switch item {
@@ -47,7 +65,8 @@ public final class AnnotationRenderer {
                     in: ctx,
                     viewBounds: viewBounds,
                     sourceImage: sourceImage,
-                    scale: scale
+                    scale: scale,
+                    filterBounds: mosaicBounds ?? viewBounds
                 )
 
             case let .text(_, origin, text, color, fontSize):
@@ -107,7 +126,8 @@ public final class AnnotationRenderer {
                 in: ctx,
                 viewBounds: viewBounds,
                 sourceImage: sourceImage,
-                scale: scale
+                scale: scale,
+                mosaicBounds: selectionRect
             )
             ctx.restoreGState()
         }
@@ -222,10 +242,17 @@ public final class AnnotationRenderer {
         in ctx: CGContext,
         viewBounds: CGRect,
         sourceImage: CGImage,
-        scale: CGFloat
+        scale: CGFloat,
+        filterBounds: CGRect
     ) {
         guard let path = buildSmoothPath(points: points),
-              let filteredImage = mosaicFilteredImage(for: sourceImage, scale: scale, style: style) else {
+              let filtered = mosaicFilteredImage(
+                for: sourceImage,
+                scale: scale,
+                style: style,
+                filterBounds: filterBounds,
+                viewBounds: viewBounds
+              ) else {
             return
         }
 
@@ -239,7 +266,7 @@ public final class AnnotationRenderer {
         ctx.strokePath()
 
         ctx.setBlendMode(.sourceIn)
-        ctx.draw(filteredImage, in: viewBounds)
+        ctx.draw(filtered.image, in: filtered.viewRect)
         ctx.endTransparencyLayer()
         ctx.restoreGState()
     }
@@ -292,43 +319,92 @@ public final class AnnotationRenderer {
         ctx.restoreGState()
     }
 
-    // MARK: - Cached Mosaic Filter Generation
+    // MARK: - Selection-Bounded Mosaic Filter Generation
 
-    private func mosaicFilteredImage(for sourceImage: CGImage, scale: CGFloat, style: MosaicStyle) -> CGImage? {
-        let sourceID = ObjectIdentifier(sourceImage)
-        if cachedSourceID != sourceID {
-            cachedPixelateImage = nil
-            cachedBlurImage = nil
-            cachedSourceID = sourceID
-        }
+    /// Filters only the selected area (plus filter padding), never the whole display.
+    /// A single-entry cache avoids retaining both full-size pixelate and blur images.
+    private func mosaicFilteredImage(
+        for sourceImage: CGImage,
+        scale: CGFloat,
+        style: MosaicStyle,
+        filterBounds: CGRect,
+        viewBounds: CGRect
+    ) -> CachedMosaicImage? {
+        let safeScale = max(1.0, scale)
+        let requestedBounds = filterBounds.standardized.intersection(viewBounds)
+        guard !requestedBounds.isNull, !requestedBounds.isEmpty else { return nil }
 
+        let filterPadding: CGFloat
         switch style {
         case .pixelate:
-            if let cachedPixelateImage { return cachedPixelateImage }
-            let ciImage = CIImage(cgImage: sourceImage)
-            let filter = CIFilter(name: "CIPixellate")
-            filter?.setValue(ciImage.clampedToExtent(), forKey: kCIInputImageKey)
-            filter?.setValue(max(12.0, 10.0 * scale), forKey: kCIInputScaleKey)
-            filter?.setValue(CIVector(x: 0, y: 0), forKey: kCIInputCenterKey)
-            guard let output = filter?.outputImage?.cropped(to: ciImage.extent),
-                  let cgOut = ciContext.createCGImage(output, from: ciImage.extent) else {
-                return nil
-            }
-            cachedPixelateImage = cgOut
-            return cgOut
-
+            filterPadding = max(12.0, 10.0 * safeScale) * 2.0
         case .blur:
-            if let cachedBlurImage { return cachedBlurImage }
-            let ciImage = CIImage(cgImage: sourceImage)
-            let filter = CIFilter(name: "CIGaussianBlur")
-            filter?.setValue(ciImage.clampedToExtent(), forKey: kCIInputImageKey)
-            filter?.setValue(max(10.0, 9.0 * scale), forKey: kCIInputRadiusKey)
-            guard let output = filter?.outputImage?.cropped(to: ciImage.extent),
-                  let cgOut = ciContext.createCGImage(output, from: ciImage.extent) else {
-                return nil
-            }
-            cachedBlurImage = cgOut
-            return cgOut
+            filterPadding = max(10.0, 9.0 * safeScale) * 3.0
         }
+        let expandedBounds = requestedBounds
+            .insetBy(dx: -filterPadding / safeScale, dy: -filterPadding / safeScale)
+            .intersection(viewBounds)
+        guard !expandedBounds.isNull, !expandedBounds.isEmpty else { return nil }
+
+        // Convert bottom-left view coordinates to an integer top-left pixel crop.
+        let minX = max(0, Int(floor(expandedBounds.minX * safeScale)))
+        let maxX = min(sourceImage.width, Int(ceil(expandedBounds.maxX * safeScale)))
+        let minY = max(0, Int(floor((viewBounds.height - expandedBounds.maxY) * safeScale)))
+        let maxY = min(sourceImage.height, Int(ceil((viewBounds.height - expandedBounds.minY) * safeScale)))
+        guard maxX > minX, maxY > minY else { return nil }
+
+        let cropRect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        let key = MosaicCacheKey(
+            sourceID: ObjectIdentifier(sourceImage),
+            style: style,
+            cropRect: cropRect,
+            scale: safeScale
+        )
+        if let cachedMosaic, cachedMosaic.key == key {
+            return cachedMosaic
+        }
+
+        // Release the previous selection/style before allocating its replacement.
+        cachedMosaic = nil
+        let context: CIContext
+        if let ciContext {
+            context = ciContext
+        } else {
+            let newContext = CIContext(options: [
+                .useSoftwareRenderer: false,
+                .cacheIntermediates: false
+            ])
+            ciContext = newContext
+            context = newContext
+        }
+
+        guard let croppedSource = sourceImage.cropping(to: cropRect) else { return nil }
+        let ciImage = CIImage(cgImage: croppedSource)
+        let filter: CIFilter?
+        switch style {
+        case .pixelate:
+            filter = CIFilter(name: "CIPixellate")
+            filter?.setValue(max(12.0, 10.0 * safeScale), forKey: kCIInputScaleKey)
+            filter?.setValue(CIVector(x: 0, y: 0), forKey: kCIInputCenterKey)
+        case .blur:
+            filter = CIFilter(name: "CIGaussianBlur")
+            filter?.setValue(max(10.0, 9.0 * safeScale), forKey: kCIInputRadiusKey)
+        }
+        filter?.setValue(ciImage.clampedToExtent(), forKey: kCIInputImageKey)
+
+        guard let output = filter?.outputImage?.cropped(to: ciImage.extent),
+              let cgOut = context.createCGImage(output, from: ciImage.extent) else {
+            return nil
+        }
+
+        let filteredViewRect = CGRect(
+            x: CGFloat(minX) / safeScale,
+            y: viewBounds.height - CGFloat(maxY) / safeScale,
+            width: CGFloat(cgOut.width) / safeScale,
+            height: CGFloat(cgOut.height) / safeScale
+        )
+        let result = CachedMosaicImage(key: key, image: cgOut, viewRect: filteredViewRect)
+        cachedMosaic = result
+        return result
     }
 }

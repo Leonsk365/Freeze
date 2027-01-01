@@ -55,7 +55,7 @@ public final class PinWindow: NSWindow, NSWindowDelegate {
 
     public private(set) var isPinnedOnTop: Bool = true
 
-    private let image: CGImage
+    private var image: CGImage?
     private let scale: CGFloat
     private let baseLogicalSize: NSSize
     private var zoomScale: CGFloat = 1.0
@@ -154,12 +154,12 @@ public final class PinWindow: NSWindow, NSWindowDelegate {
             return
         }
         if flags == .command, let ch = event.charactersIgnoringModifiers?.lowercased() {
-            if ch == "c" {
+            if ch == "c", let image {
                 onCopyRequest(image, scale)
                 contentImageView.showBadge("已复制")
                 return
             }
-            if ch == "s" {
+            if ch == "s", let image {
                 onSaveRequest(image)
                 return
             }
@@ -173,6 +173,7 @@ public final class PinWindow: NSWindow, NSWindowDelegate {
 
     public func performCloseCleanup() {
         hasNotifiedClose = true
+        releaseImageResources()
         orderOut(nil)
         super.close()
     }
@@ -187,12 +188,18 @@ public final class PinWindow: NSWindow, NSWindowDelegate {
     }
 
     public func windowWillClose(_ notification: Notification) {
+        releaseImageResources()
         guard !hasNotifiedClose else { return }
         hasNotifiedClose = true
         onClose?()
     }
 
     // MARK: - Helpers
+
+    private func releaseImageResources() {
+        image = nil
+        contentImageView.cleanupResources()
+    }
 
     private func setTrafficLightsVisible(_ visible: Bool, animated: Bool) {
         let target: CGFloat = visible ? 1.0 : 0.0
@@ -239,10 +246,14 @@ public final class PinWindow: NSWindow, NSWindowDelegate {
     private func handleContextAction(_ action: PinImageView.ContextAction) {
         switch action {
         case .copy:
-            onCopyRequest(image, scale)
-            contentImageView.showBadge("已复制")
+            if let image {
+                onCopyRequest(image, scale)
+                contentImageView.showBadge("已复制")
+            }
         case .save:
-            onSaveRequest(image)
+            if let image {
+                onSaveRequest(image)
+            }
         case .resetZoom:
             applyZoom(1.0)
         case .togglePin:
@@ -275,7 +286,7 @@ private final class PinImageView: NSView {
     var onContextMenuAction: ((ContextAction) -> Void)?
     var isPinnedProvider: (() -> Bool)?
 
-    private let cgImage: CGImage
+    private var cgImage: CGImage?
     private let headerBar = PinHeaderBarView()
     private let pinButton = NSButton()
     private var badgeText: String?
@@ -319,6 +330,20 @@ private final class PinImageView: NSView {
             : NSColor(white: 0.42, alpha: 1.0)
         pinButton.image = ToolbarIcons.icon(for: .pin, color: color)
         pinButton.toolTip = isPinned ? "取消置顶" : "置顶显示"
+    }
+
+    func cleanupResources() {
+        badgeWorkItem?.cancel()
+        badgeWorkItem = nil
+        badgeText = nil
+        cgImage = nil
+        layer?.contents = nil
+        onScrollZoom = nil
+        onDoubleClick = nil
+        onTogglePin = nil
+        onHoverChanged = nil
+        onContextMenuAction = nil
+        isPinnedProvider = nil
     }
 
     override func updateTrackingAreas() {
@@ -406,7 +431,9 @@ private final class PinImageView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.saveGState()
         ctx.interpolationQuality = .high
-        ctx.draw(cgImage, in: bounds)
+        if let cgImage {
+            ctx.draw(cgImage, in: bounds)
+        }
 
         if let badgeText {
             let attrs: [NSAttributedString.Key: Any] = [

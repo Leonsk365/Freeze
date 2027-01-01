@@ -100,6 +100,40 @@ final class LiteShotTests: XCTestCase {
         XCTAssertEqual(rendered.height, 240)
     }
 
+    func testMosaicCacheIsSelectionBoundedAndReleased() throws {
+        let viewBounds = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let scale: CGFloat = 2.0
+        let sourceImage = try makeSyntheticStripedImage(width: 800, height: 600, rowOffset: 0)
+        let selection = CGRect(x: 40, y: 40, width: 20, height: 20)
+        let renderer = AnnotationRenderer()
+
+        for style in [MosaicStyle.pixelate, .blur] {
+            let output = renderer.renderCroppedImage(
+                selectionRect: selection,
+                viewBounds: viewBounds,
+                sourceImage: sourceImage,
+                scale: scale,
+                annotations: [
+                    .mosaic(
+                        points: [CGPoint(x: 45, y: 45), CGPoint(x: 55, y: 55)],
+                        lineWidth: 16,
+                        style: style
+                    )
+                ]
+            )
+            XCTAssertNotNil(output)
+            XCTAssertGreaterThan(renderer.cachedMosaicPixelCount, 0)
+            XCTAssertLessThan(
+                renderer.cachedMosaicPixelCount,
+                sourceImage.width * sourceImage.height / 4,
+                "马赛克缓存不应扩张为全屏图像"
+            )
+        }
+
+        renderer.clearCaches()
+        XCTAssertEqual(renderer.cachedMosaicPixelCount, 0)
+    }
+
     @MainActor
     func testPinWindowNativeResizableConfiguration() throws {
         _ = NSApplication.shared

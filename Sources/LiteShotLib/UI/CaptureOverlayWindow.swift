@@ -8,37 +8,39 @@ public final class CaptureOverlayWindow: NSWindow, SelectionCanvasDelegate {
     public var onCancel: (() -> Void)?
     public var onCopyColorHex: ((String) -> Void)?
 
-    private let capturedScreen: CapturedScreen
+    private let captureFrame: CGRect
+    private let captureScale: CGFloat
     private let backdropView: BackdropLayerView
     private let canvasView: SelectionCanvasView
     private let toolbarView: FloatingToolbarView
 
     public init(capturedScreen: CapturedScreen, windows: [DetectedWindow]) {
-        self.capturedScreen = capturedScreen
+        self.captureFrame = capturedScreen.frame
+        self.captureScale = capturedScreen.scaleFactor
 
-        let localBounds = NSRect(origin: .zero, size: capturedScreen.frame.size)
+        let localBounds = NSRect(origin: .zero, size: captureFrame.size)
         let globalMouse = NSEvent.mouseLocation
         let initialMouse = CGPoint(
-            x: globalMouse.x - capturedScreen.frame.minX,
-            y: globalMouse.y - capturedScreen.frame.minY
+            x: globalMouse.x - captureFrame.minX,
+            y: globalMouse.y - captureFrame.minY
         )
 
         let backdrop = BackdropLayerView(frame: localBounds)
-        backdrop.imageScale = capturedScreen.scaleFactor
+        backdrop.imageScale = captureScale
         backdrop.cgImage = capturedScreen.image
         self.backdropView = backdrop
 
         self.canvasView = SelectionCanvasView(
             frame: localBounds,
             sourceImage: capturedScreen.image,
-            scale: capturedScreen.scaleFactor,
+            scale: captureScale,
             windows: windows,
             initialMouseLocation: initialMouse
         )
         self.toolbarView = FloatingToolbarView(toolState: canvasView.toolState)
 
         super.init(
-            contentRect: capturedScreen.frame,
+            contentRect: captureFrame,
             styleMask: .borderless,
             backing: .buffered,
             defer: false
@@ -78,7 +80,7 @@ public final class CaptureOverlayWindow: NSWindow, SelectionCanvasDelegate {
     }
 
     public func present() {
-        setFrame(capturedScreen.frame, display: false)
+        setFrame(captureFrame, display: false)
         contentView?.displayIfNeeded()
         orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
@@ -89,9 +91,16 @@ public final class CaptureOverlayWindow: NSWindow, SelectionCanvasDelegate {
 
     public func dismissAndCleanup() {
         toolbarView.isHidden = true
+        toolbarView.delegate = nil
+        canvasView.canvasDelegate = nil
         backdropView.cgImage = nil
         backdropView.layer?.contents = nil
         canvasView.cleanupResources()
+        onConfirm = nil
+        onSave = nil
+        onPin = nil
+        onCancel = nil
+        onCopyColorHex = nil
         orderOut(nil)
         close()
     }
@@ -113,7 +122,7 @@ public final class CaptureOverlayWindow: NSWindow, SelectionCanvasDelegate {
     }
 
     public func selectionDidConfirm(finalImage: CGImage) {
-        onConfirm?(finalImage, capturedScreen.scaleFactor)
+        onConfirm?(finalImage, captureScale)
     }
 
     public func selectionDidRequestSave(finalImage: CGImage) {
@@ -122,12 +131,12 @@ public final class CaptureOverlayWindow: NSWindow, SelectionCanvasDelegate {
 
     public func selectionDidRequestPin(finalImage: CGImage, selectionRect: CGRect) {
         let screenRect = CGRect(
-            x: capturedScreen.frame.minX + selectionRect.minX,
-            y: capturedScreen.frame.minY + selectionRect.minY,
+            x: captureFrame.minX + selectionRect.minX,
+            y: captureFrame.minY + selectionRect.minY,
             width: selectionRect.width,
             height: selectionRect.height
         )
-        onPin?(finalImage, screenRect, capturedScreen.scaleFactor)
+        onPin?(finalImage, screenRect, captureScale)
     }
 
     public func selectionDidCancel() {
@@ -148,8 +157,8 @@ public final class CaptureOverlayWindow: NSWindow, SelectionCanvasDelegate {
         toolbarView.syncToolSelectionUI()
         let barSize = toolbarView.preferredSize()
         let margin: CGFloat = 8
-        let boundsW = capturedScreen.frame.width
-        let boundsH = capturedScreen.frame.height
+        let boundsW = captureFrame.width
+        let boundsH = captureFrame.height
 
         // Prefer placing toolbar below selection, right-aligned with selection right edge.
         var x = selectionRect.maxX - barSize.width

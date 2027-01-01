@@ -86,6 +86,8 @@ public final class SelectionCanvasView: NSView, FloatingToolbarDelegate {
     public func cleanupResources() {
         removeTextEditor(commit: false)
         annotations.removeAll()
+        dragOperation = .none
+        hoveredWindowRect = nil
         renderer.clearCaches()
         sourceImage = nil
     }
@@ -403,7 +405,8 @@ public final class SelectionCanvasView: NSView, FloatingToolbarDelegate {
                     in: ctx,
                     viewBounds: bounds,
                     sourceImage: sourceImage,
-                    scale: scale
+                    scale: scale,
+                    mosaicBounds: selectionRect
                 )
                 ctx.restoreGState()
             }
@@ -751,6 +754,13 @@ public final class SelectionCanvasView: NSView, FloatingToolbarDelegate {
         removeTextEditor(commit: false)
         guard !annotations.isEmpty else { return }
         annotations.removeLast()
+        let hasMosaic = annotations.contains { item in
+            if case .mosaic = item { return true }
+            return false
+        }
+        if !hasMosaic {
+            renderer.clearCaches()
+        }
         needsDisplay = true
     }
 

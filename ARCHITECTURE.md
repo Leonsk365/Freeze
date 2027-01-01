@@ -40,7 +40,7 @@
 │           └── PreferencesWindow.swift              # 273L  快捷键录制、开机自启 (SMAppService)、保存目录与权限面板
 ├── Tests/
 │   └── LiteShotTests/
-│       └── LiteShotTests.swift                      # 6 个核心单元测试
+│       └── LiteShotTests.swift                      # 7 个核心单元测试
 └── scripts/
     ├── generate_icon.swift                          # 程序化生成 10 档分辨率 AppIcon.icns（冰白圆角矩形 + 剪刀）
     ├── build_app.sh                                 # Release 编译、组装 Freeze.app、自动检测证书签名
@@ -110,7 +110,7 @@ macOS 下存在三套极易混淆的坐标系，本项目严格隔离了转换�
 ### 4.3 标注渲染与马赛克管线（`AnnotationModel.swift` / `AnnotationRenderer.swift`）
 
 - **形状与画笔**：矩形/圆支持 `Shift` 锁定等宽高；实心箭头由尾端、颈部与翼部 7 点多边形一次性填充；画笔与马赛克路径采用中点二次贝塞尔曲线（`addQuadCurve`）平滑防锯齿。
-- **马赛克延迟缓存**：仅当首次绘制 `.mosaic` 标注时才通过 `CIContext` + `CIPixellate`（像素）或 `CIGaussianBlur`（模糊，先 `clampedToExtent()` 防边缘透明衰减）生成全屏缓存图；渲染时在 `CGContext.beginTransparencyLayer` 内用白笔刷路径配合 `.sourceIn` 混合模式抠出打码区域。
+- **马赛克选区缓存**：仅当首次绘制 `.mosaic` 标注时创建 `CIContext`，通过 `CIPixellate`（像素）或 `CIGaussianBlur`（模糊，先 `clampedToExtent()` 防边缘透明衰减）处理当前选区及必要滤镜边距；只保留一张当前选区/样式的缓存图，不再为整屏同时缓存两种结果。选区、源图或样式变化时先释放旧缓存，退出截图时同时释放图像、`CIContext` 与中间缓存。渲染时在 `CGContext.beginTransparencyLayer` 内用白笔刷路径配合 `.sourceIn` 混合模式抠出打码区域。
 - **内联文字编辑**：`InlineTextEditorView` 内部托管无边框 `NSTextView`，处理 `Esc` 快捷键前必须检查 `!textView.hasMarkedText()`，避免中断中文输入法拼音候选状态。
 - **剪贴板导出**（`ScreenCaptureService.copyToClipboard`）：同时写入 `.png` 二进制数据与按逻辑尺寸（`px / scale`）构造的 `.tiff` `NSImage`，保证粘贴到微信、备忘录、Keynote 等应用时既保持 2x 清晰度又不放大尺寸。
 
@@ -142,7 +142,7 @@ export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 ```bash
 cd "/Users/kiu/Documents/截图APP"
 
-# 1. 运行全部单元测试（6 个用例，约 0.25s）
+# 1. 运行全部单元测试（7 个用例）
 SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" swift test
 
 # 2. 编译 Release 并组装签名 Freeze.app（输出到 build/Freeze.app）
